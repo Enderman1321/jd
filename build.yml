@@ -1,0 +1,45 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sprawdz zrodla
+        run: |
+          N=$(find src/main/java -name '*.java' | wc -l)
+          echo "Plikow .java: $N"
+          [ "$N" -gt 0 ] || { echo "::error::Brak plikow .java w src/main/java"; exit 1; }
+          grep -q "v0.7" README.md && echo "Zrodla: v0.7 (nowe ClickGui)" || echo "UWAGA: README nie ma v0.7"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.12
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle build --no-daemon --console=plain 2>&1 | tee build.log
+      - name: Bledy kompilacji (podsumowanie)
+        if: failure()
+        shell: bash
+        run: |
+          echo "=== BLEDY ==="
+          grep -E "error:|\.java:[0-9]+: error|What went wrong|Execution failed|Caused by|cannot find symbol|symbol:|location:" build.log | head -60 | tee errors.txt
+          while IFS= read -r l; do echo "::error::$l"; done < <(grep -E "\.java:[0-9]+: error" build.log | head -20)
+      - name: Show and verify jar contents
+        run: |
+          ls -la build/libs
+          JAR=$(ls build/libs/*.jar | grep -v -- '-sources' | grep -v -- '-dev' | head -n1)
+          echo "Jar: $JAR"
+          unzip -l "$JAR" | grep -q 'pl/visualsy/plus/VisualsyPlus.class' || { echo "::error::Jar nie zawiera klas moda"; exit 1; }
+          unzip -p "$JAR" pl/visualsy/plus/gui/ClickGui.class | grep -a -q 'Type to filter' && echo "Jar ma nowe ClickGui (Type to filter)" || { echo "::error::Jar ma STARE ClickGui"; exit 1; }
+          echo "JAR_PATH=$JAR" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: visualsy-plus
+          path: ${{ env.JAR_PATH }}
+          if-no-files-found: error
